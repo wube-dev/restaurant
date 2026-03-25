@@ -1,232 +1,484 @@
 <?php
-// ============================================================
-// Chapter 5.2 - Admin role required
-// Chapter 4.3 - Retrieve aggregated monthly data (GROUP BY)
-// Chapter 1.8 - Number formatting for revenue
-// Chapter 2.5 - Loops to display report rows
-// ============================================================
 session_start();
 
-require_once __DIR__ . "/../../backend/config/database.php";
-require_once __DIR__ . "/../../backend/config/constants.php";
-require_once __DIR__ . "/../../backend/middleware/AuthMiddleware.php";
-require_once __DIR__ . "/../../backend/models/Order.php";
-
-AuthMiddleware::requireRole(ROLE_ADMIN);
-
-// Chapter 2.7 - GET: which month/year to show (defaults to current)
-// Chapter 1.6 - Variables for selected month and year
-$selected_year  = isset($_GET["year"])  ? (int)$_GET["year"]  : (int)date("Y");
-$selected_month = isset($_GET["month"]) ? (int)$_GET["month"] : (int)date("n");
-
-$order_model = new Order($conn);
-
-// Chapter 4.3 - Retrieve aggregated stats for selected month
-$stats = $order_model->getMonthlyStats($selected_year, $selected_month);
-
-// Chapter 4.3 - Get most ordered food items this month
-$top_foods_result = mysqli_query($conn,
-    "SELECT f.name, SUM(oi.quantity) AS total_qty, SUM(oi.quantity * oi.unit_price) AS revenue
-     FROM order_items oi
-     JOIN orders o      ON oi.order_id = o.id
-     JOIN food_items f  ON oi.food_id  = f.id
-     WHERE YEAR(o.order_date)  = $selected_year
-       AND MONTH(o.order_date) = $selected_month
-     GROUP BY f.id, f.name
-     ORDER BY total_qty DESC
-     LIMIT 5"
-);
-
-// Chapter 4.3 - Get last 12 months summary for trend table
-$trend_result = mysqli_query($conn,
-    "SELECT DATE_FORMAT(o.order_date, '%Y-%m') AS month_label,
-            COUNT(DISTINCT o.id) AS total_orders,
-            SUM(oi.quantity * oi.unit_price) AS total_revenue
-     FROM orders o
-     JOIN order_items oi ON o.id = oi.order_id
-     WHERE o.status = 'Delivered'
-     GROUP BY month_label
-     ORDER BY month_label DESC
-     LIMIT 12"
-);
-
-// Build arrays from results (Chapter 2.4 - Arrays)
-$top_foods   = [];
-while ($row = mysqli_fetch_assoc($top_foods_result)) {
-    $top_foods[] = $row;
+// Check if user is admin
+if (!isset($_SESSION['user_id']) || $_SESSION['role'] !== 'admin') {
+    header('Location: login.php');
+    exit;
 }
-
-$trend_data = [];
-while ($row = mysqli_fetch_assoc($trend_result)) {
-    $trend_data[] = $row;
-}
-
-// Chapter 1.7 - Strings: month name from number
-$month_name = date("F", mktime(0, 0, 0, $selected_month, 1, $selected_year));
 
 $page_title = "Monthly Reports";
-?>
-<!DOCTYPE html>
-<html lang="en">
-<head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Reports — Restaurant System</title>
-    <link rel="stylesheet" href="../assets/css/style.css">
-    <style>
-        .report-stats { display:flex; gap:1rem; margin-bottom:1.5rem; flex-wrap:wrap; }
-        .report-stat {
-            flex:1; min-width:150px; background:#fff; border-radius:10px;
-            padding:1.2rem; text-align:center;
-            box-shadow:0 2px 8px rgba(46,95,163,0.09);
+include_once '../components/header.php';
+
+require_once __DIR__ . '/../../backend/models/Order.php';
+require_once __DIR__ . '/../../backend/config/database.php';
+
+$orderModel = new Order();
+
+// Get current month and year
+$current_month = date('m');
+$current_year = date('Y');
+$selected_month = $_GET['month'] ?? $current_month;
+$selected_year = $_GET['year'] ?? $current_year;
+
+// Get report data using direct database connection
+function getMonthlyReport($month, $year) {
+    global $conn;
+    
+    // Get orders for the selected month
+    $query = "SELECT o.*, u.name as customer_name, 
+              (SELECT SUM(quantity * unit_price) FROM order_items WHERE order_id = o.id) as total
+              FROM orders o 
+              JOIN users u ON o.user_id = u.id 
+              WHERE MONTH(o.order_date) = ? AND YEAR(o.order_date) = ?
+              ORDER BY o.order_date DESC";
+    
+    $stmt = mysqli_prepare($conn, $query);
+    mysqli_stmt_bind_param($stmt, "ii", $month, $year);
+    mysqli_stmt_execute($stmt);
+    $result = mysqli_stmt_get_result($stmt);
+    
+    $orders = [];
+    $total_revenue = 0;
+    $total_orders = 0;
+    $food_sales = [];
+    
+    while ($row = mysqli_fetch_assoc($result)) {
+        $total_orders++;
+        $total_revenue += $row['total'];
+        
+        // Get items for each order
+        $items_query = "SELECT oi.*, f.name as food_name 
+                       FROM order_items oi 
+                       JOIN food_items f ON oi.food_id = f.id 
+                       WHERE oi.order_id = ?";
+        $items_stmt = mysqli_prepare($conn, $items_query);
+        mysqli_stmt_bind_param($items_stmt, "i", $row['id']);
+        mysqli_stmt_execute($items_stmt);
+        $items_result = mysqli_stmt_get_result($items_stmt);
+        
+        $items = [];
+        while ($item = mysqli_fetch_assoc($items_result)) {
+            $items[] = $item;
+            // Count food sales
+            if (!isset($food_sales[$item['food_name']])) {
+                $food_sales[$item['food_name']] = 0;
+            }
+            $food_sales[$item['food_name']] += $item['quantity'];
         }
-        .report-stat .big-num { font-size:2rem; font-weight:800; margin-bottom:0.3rem; }
-        .report-stat .label   { font-size:0.82rem; color:#888; }
-        .filter-form { display:flex; gap:0.8rem; align-items:flex-end; flex-wrap:wrap; margin-bottom:1.5rem; }
-    </style>
-</head>
-<body>
+        mysqli_stmt_close($items_stmt);
+        
+        $row['items'] = $items;
+        $orders[] = $row;
+    }
+    mysqli_stmt_close($stmt);
+    
+    // Sort food sales
+    arsort($food_sales);
+    $top_foods = array_slice($food_sales, 0, 5, true);
+    
+    return [
+        'orders' => $orders,
+        'total_orders' => $total_orders,
+        'total_revenue' => $total_revenue,
+        'top_foods' => $top_foods,
+        'month_name' => date('F Y', strtotime("$year-$month-01"))
+    ];
+}
 
-<?php require_once __DIR__ . "/../components/header.php"; ?>
+// Get available months for dropdown
+function getAvailableMonths() {
+    global $conn;
+    
+    $query = "SELECT DISTINCT YEAR(order_date) as year, MONTH(order_date) as month 
+              FROM orders 
+              ORDER BY year DESC, month DESC";
+    $result = mysqli_query($conn, $query);
+    
+    $months = [];
+    while ($row = mysqli_fetch_assoc($result)) {
+        $months[] = [
+            'year' => $row['year'],
+            'month' => $row['month'],
+            'name' => date('F Y', strtotime("{$row['year']}-{$row['month']}-01"))
+        ];
+    }
+    return $months;
+}
 
-<div class="page-container">
+$reportData = getMonthlyReport($selected_month, $selected_year);
+$available_months = getAvailableMonths();
+?>
 
-    <div class="page-header">
-        <h1>Monthly Sales Report</h1>
-        <p>View order statistics and revenue by month</p>
+<style>
+.reports-container {
+    padding: 20px 0;
+}
+
+/* Filter Bar */
+.filter-bar {
+    background: rgba(255, 255, 255, 0.05);
+    backdrop-filter: blur(15px);
+    border: 1px solid rgba(255, 255, 255, 0.1);
+    border-radius: 20px;
+    padding: 20px;
+    margin-bottom: 30px;
+}
+
+.filter-bar select {
+    background: rgba(255, 255, 255, 0.1);
+    border: 1px solid rgba(255, 255, 255, 0.2);
+    color: white;
+    padding: 10px 20px;
+    border-radius: 25px;
+    cursor: pointer;
+}
+
+.filter-bar select:focus {
+    outline: none;
+    border-color: #ff6b35;
+}
+
+.filter-bar button {
+    background: linear-gradient(135deg, #ff6b35, #ff3b2f);
+    border: none;
+    color: white;
+    padding: 10px 30px;
+    border-radius: 25px;
+    cursor: pointer;
+    transition: all 0.3s;
+}
+
+.filter-bar button:hover {
+    transform: translateY(-2px);
+    box-shadow: 0 5px 15px rgba(255, 107, 53, 0.4);
+}
+
+/* Stats Cards */
+.stats-row {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(250px, 1fr));
+    gap: 20px;
+    margin-bottom: 30px;
+}
+
+.stat-card {
+    background: rgba(255, 255, 255, 0.05);
+    backdrop-filter: blur(15px);
+    border: 1px solid rgba(255, 255, 255, 0.1);
+    border-radius: 20px;
+    padding: 20px;
+    text-align: center;
+}
+
+.stat-card i {
+    font-size: 2.5rem;
+    color: #ff6b35;
+    margin-bottom: 10px;
+}
+
+.stat-card h2 {
+    font-size: 2rem;
+    font-weight: 800;
+    color: white;
+    margin: 10px 0;
+}
+
+.stat-card p {
+    color: rgba(255, 255, 255, 0.7);
+    margin: 0;
+}
+
+/* Top Foods List */
+.top-foods {
+    background: rgba(255, 255, 255, 0.05);
+    backdrop-filter: blur(15px);
+    border: 1px solid rgba(255, 255, 255, 0.1);
+    border-radius: 20px;
+    padding: 20px;
+    margin-bottom: 30px;
+}
+
+.top-foods h3 {
+    color: #ff6b35;
+    margin-bottom: 20px;
+}
+
+.food-item {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    padding: 12px 0;
+    border-bottom: 1px solid rgba(255, 255, 255, 0.05);
+}
+
+.food-name {
+    font-weight: 500;
+}
+
+.food-rank {
+    width: 30px;
+    height: 30px;
+    background: rgba(255, 107, 53, 0.2);
+    border-radius: 50%;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    margin-right: 10px;
+    font-weight: bold;
+    color: #ff6b35;
+}
+
+.food-quantity {
+    background: rgba(255, 107, 53, 0.2);
+    padding: 4px 12px;
+    border-radius: 20px;
+    color: #ff6b35;
+}
+
+/* Orders Table */
+.orders-table-container {
+    background: rgba(255, 255, 255, 0.03);
+    border-radius: 20px;
+    overflow: hidden;
+    border: 1px solid rgba(255, 255, 255, 0.1);
+}
+
+.orders-table {
+    width: 100%;
+    color: white;
+    border-collapse: collapse;
+}
+
+.orders-table th {
+    background: rgba(255, 107, 53, 0.15);
+    padding: 12px;
+    text-align: left;
+    color: #ff6b35;
+}
+
+.orders-table td {
+    padding: 12px;
+    border-bottom: 1px solid rgba(255, 255, 255, 0.05);
+}
+
+.orders-table tr:hover {
+    background: rgba(255, 107, 53, 0.05);
+}
+
+.status-badge {
+    padding: 4px 12px;
+    border-radius: 20px;
+    font-size: 0.75rem;
+    font-weight: 600;
+}
+
+.status-pending { background: #f39c12; color: #000; }
+.status-preparing { background: #3498db; color: white; }
+.status-ready { background: #2ecc71; color: white; }
+.status-delivered { background: #95a5a6; color: white; }
+
+.btn-export {
+    background: linear-gradient(135deg, #27ae60, #2ecc71);
+    border: none;
+    color: white;
+    padding: 8px 20px;
+    border-radius: 25px;
+    cursor: pointer;
+    transition: all 0.3s;
+    margin-top: 20px;
+}
+
+.btn-export:hover {
+    transform: translateY(-2px);
+    box-shadow: 0 5px 15px rgba(39, 174, 96, 0.4);
+}
+
+.empty-state {
+    text-align: center;
+    padding: 60px;
+}
+
+@media (max-width: 768px) {
+    .stats-row {
+        grid-template-columns: 1fr;
+    }
+    
+    .orders-table {
+        font-size: 0.8rem;
+    }
+}
+</style>
+
+<div class="reports-container">
+    <div class="d-flex justify-content-between align-items-center mb-4">
+        <div>
+            <h1><i class="fas fa-chart-line"></i> Monthly Reports</h1>
+            <p class="text-white-50">View sales reports and analytics</p>
+        </div>
+        <button onclick="exportReport()" class="btn-export">
+            <i class="fas fa-download"></i> Export Report
+        </button>
     </div>
-
-    <!-- Chapter 2.7 - GET form: filter by month/year -->
-    <div class="card">
-        <form method="GET" class="filter-form">
-            <div class="form-group" style="margin:0;">
-                <label>Year</label>
-                <select name="year" class="form-control">
-                    <!-- Chapter 2.5 - for loop: last 3 years -->
-                    <?php for ($y = (int)date("Y"); $y >= (int)date("Y") - 2; $y--): ?>
-                        <option value="<?php echo $y; ?>"
-                            <?php echo ($y === $selected_year) ? "selected" : ""; ?>>
+    
+    <!-- Filter Bar -->
+    <div class="filter-bar">
+        <form method="GET" class="d-flex gap-3 flex-wrap align-items-end">
+            <div>
+                <label class="form-label">Select Month</label>
+                <select name="month" class="form-select">
+                    <?php for ($m = 1; $m <= 12; $m++): ?>
+                        <option value="<?php echo $m; ?>" <?php echo $selected_month == $m ? 'selected' : ''; ?>>
+                            <?php echo date('F', mktime(0, 0, 0, $m, 1)); ?>
+                        </option>
+                    <?php endfor; ?>
+                </select>
+            </div>
+            <div>
+                <label class="form-label">Select Year</label>
+                <select name="year" class="form-select">
+                    <?php for ($y = 2023; $y <= date('Y') + 1; $y++): ?>
+                        <option value="<?php echo $y; ?>" <?php echo $selected_year == $y ? 'selected' : ''; ?>>
                             <?php echo $y; ?>
                         </option>
                     <?php endfor; ?>
                 </select>
             </div>
-            <div class="form-group" style="margin:0;">
-                <label>Month</label>
-                <select name="month" class="form-control">
-                    <!-- Chapter 2.5 - for loop: months 1–12 -->
-                    <?php for ($m = 1; $m <= 12; $m++): ?>
-                        <option value="<?php echo $m; ?>"
-                            <?php echo ($m === $selected_month) ? "selected" : ""; ?>>
-                            <?php echo date("F", mktime(0,0,0,$m,1)); ?>
-                        </option>
-                    <?php endfor; ?>
-                </select>
+            <div>
+                <button type="submit"><i class="fas fa-search"></i> Generate Report</button>
             </div>
-            <button type="submit" class="btn btn-primary">View Report</button>
         </form>
     </div>
-
-    <!-- Stats for selected month -->
-    <h2 style="font-size:1.05rem; color:#1F3864; margin-bottom:1rem;">
-        Report for <?php echo $month_name . " " . $selected_year; ?>
-    </h2>
-
-    <div class="report-stats">
-        <div class="report-stat">
-            <!-- Chapter 1.8 - Number: total orders -->
-            <div class="big-num" style="color:#2E5FA3;">
-                <?php echo (int)($stats["total_orders"] ?? 0); ?>
-            </div>
-            <div class="label">Total Orders</div>
+    
+    <?php if ($reportData['total_orders'] == 0): ?>
+        <div class="empty-state">
+            <i class="fas fa-chart-line fa-4x mb-3" style="color: rgba(255,255,255,0.3);"></i>
+            <h4>No Orders Found</h4>
+            <p>No orders were placed in <?php echo $reportData['month_name']; ?></p>
         </div>
-        <div class="report-stat">
-            <!-- Chapter 1.8 - Number: format revenue to 2 decimal places -->
-            <div class="big-num" style="color:#E8593C;">
-                $<?php echo number_format((float)($stats["total_revenue"] ?? 0), 2); ?>
+    <?php else: ?>
+        <!-- Stats Cards -->
+        <div class="stats-row">
+            <div class="stat-card">
+                <i class="fas fa-shopping-cart"></i>
+                <h2><?php echo $reportData['total_orders']; ?></h2>
+                <p>Total Orders</p>
             </div>
-            <div class="label">Total Revenue</div>
-        </div>
-        <div class="report-stat">
-            <!-- Chapter 1.8 - Calculate average order value -->
-            <?php
-            $avg = ($stats["total_orders"] > 0)
-                ? (float)$stats["total_revenue"] / (int)$stats["total_orders"]
-                : 0;
-            ?>
-            <div class="big-num" style="color:#2E7D32;">
-                $<?php echo number_format($avg, 2); ?>
+            <div class="stat-card">
+                <i class="fas fa-dollar-sign"></i>
+                <h2>$<?php echo number_format($reportData['total_revenue'], 2); ?></h2>
+                <p>Total Revenue</p>
             </div>
-            <div class="label">Average Order Value</div>
+            <div class="stat-card">
+                <i class="fas fa-chart-line"></i>
+                <h2>$<?php echo number_format($reportData['total_revenue'] / max($reportData['total_orders'], 1), 2); ?></h2>
+                <p>Average Order Value</p>
+            </div>
         </div>
-    </div>
-
-    <!-- Top 5 food items this month -->
-    <div class="card">
-        <div class="card-title">Top 5 Most Ordered Items — <?php echo $month_name; ?></div>
-        <!-- Chapter 2.1 - Conditional: empty check -->
-        <?php if (empty($top_foods)): ?>
-            <p style="color:#888; font-size:0.9rem;">No delivered orders this month.</p>
-        <?php else: ?>
-            <div class="table-wrapper">
-                <table class="table">
-                    <thead>
-                        <tr>
-                            <th>Rank</th>
-                            <th>Food Item</th>
-                            <th>Qty Sold</th>
-                            <th>Revenue</th>
-                        </tr>
+        
+        <!-- Top Foods -->
+        <div class="top-foods">
+            <h3><i class="fas fa-utensils"></i> Most Popular Items</h3>
+            <?php if (empty($reportData['top_foods'])): ?>
+                <p class="text-muted">No food sales data available</p>
+            <?php else: ?>
+                <?php $rank = 1; ?>
+                <?php foreach ($reportData['top_foods'] as $food_name => $quantity): ?>
+                    <div class="food-item">
+                        <div>
+                            <span class="food-rank"><?php echo $rank++; ?></span>
+                            <span class="food-name"><?php echo htmlspecialchars($food_name); ?></span>
+                        </div>
+                        <div>
+                            <span class="food-quantity"><?php echo $quantity; ?> sold</span>
+                        </div>
+                    </div>
+                <?php endforeach; ?>
+            <?php endif; ?>
+        </div>
+        
+        <!-- Orders Table -->
+        <div class="orders-table-container">
+            <table class="orders-table">
+                <thead>
+                    32
+                        <th>Order #</th>
+                        <th>Customer</th>
+                        <th>Items</th>
+                        <th>Total</th>
+                        <th>Status</th>
+                        <th>Date</th>
                     </thead>
                     <tbody>
-                        <!-- Chapter 2.5 - Loop with index counter -->
-                        <?php foreach ($top_foods as $i => $food): ?>
-                        <tr>
-                            <!-- Chapter 1.8 - Numbers: rank = index + 1 -->
-                            <td><?php echo ($i + 1); ?></td>
-                            <td><?php echo htmlspecialchars($food["name"]); ?></td>
-                            <td><?php echo (int)$food["total_qty"]; ?></td>
-                            <td>$<?php echo number_format((float)$food["revenue"], 2); ?></td>
-                        </tr>
+                        <?php foreach ($reportData['orders'] as $order): ?>
+                            32
+                                <td>#<?php echo $order['id']; ?></td>
+                                <td><?php echo htmlspecialchars($order['customer_name']); ?></td>
+                                <td>
+                                    <?php 
+                                    $items_list = [];
+                                    foreach ($order['items'] as $item) {
+                                        $items_list[] = $item['food_name'] . ' x' . $item['quantity'];
+                                    }
+                                    echo implode(', ', array_slice($items_list, 0, 2));
+                                    if (count($items_list) > 2) echo '...';
+                                    ?>
+                                </td>
+                                <td>$<?php echo number_format($order['total'], 2); ?></td>
+                                <td>
+                                    <span class="status-badge status-<?php echo strtolower($order['status']); ?>">
+                                        <?php echo $order['status']; ?>
+                                    </span>
+                                </td>
+                                <td><?php echo date('M d, Y', strtotime($order['order_date'])); ?></td>
+                            </tr>
                         <?php endforeach; ?>
                     </tbody>
                 </table>
             </div>
         <?php endif; ?>
     </div>
-
-    <!-- 12-month trend table -->
-    <div class="card">
-        <div class="card-title">Last 12 Months Summary</div>
-        <?php if (empty($trend_data)): ?>
-            <p style="color:#888; font-size:0.9rem;">No data available yet.</p>
+    
+    <script>
+    function exportReport() {
+        <?php if ($reportData['total_orders'] > 0): ?>
+            let csv = "Order ID,Customer,Items,Total,Status,Date\n";
+            <?php foreach ($reportData['orders'] as $order): ?>
+                let items = "<?php 
+                    $items_list = [];
+                    foreach ($order['items'] as $item) {
+                        $items_list[] = $item['food_name'] . ' x' . $item['quantity'];
+                    }
+                    echo addslashes(implode(', ', $items_list));
+                ?>";
+                csv += `<?php echo $order['id']; ?>,"<?php echo addslashes($order['customer_name']); ?>","${items}",<?php echo $order['total']; ?>,"<?php echo $order['status']; ?>","<?php echo $order['order_date']; ?>"\n`;
+            <?php endforeach; ?>
+            
+            const blob = new Blob([csv], { type: 'text/csv' });
+            const url = URL.createObjectURL(blob);
+            const a = document.createElement('a');
+            a.href = url;
+            a.download = 'report_<?php echo $selected_year . '_' . $selected_month; ?>.csv';
+            document.body.appendChild(a);
+            a.click();
+            document.body.removeChild(a);
+            URL.revokeObjectURL(url);
         <?php else: ?>
-            <div class="table-wrapper">
-                <table class="table">
-                    <thead>
-                        <tr>
-                            <th>Month</th>
-                            <th>Total Orders</th>
-                            <th>Total Revenue</th>
-                        </tr>
-                    </thead>
-                    <tbody>
-                        <?php foreach ($trend_data as $row): ?>
-                        <tr>
-                            <!-- Chapter 1.7 - Strings: format month label -->
-                            <td><?php echo htmlspecialchars($row["month_label"]); ?></td>
-                            <td><?php echo (int)$row["total_orders"]; ?></td>
-                            <td>$<?php echo number_format((float)$row["total_revenue"], 2); ?></td>
-                        </tr>
-                        <?php endforeach; ?>
-                    </tbody>
-                </table>
-            </div>
+            alert('No data to export');
         <?php endif; ?>
-    </div>
+    }
+    // Add payment statistics
+$paid_orders = 0;
+$pending_payment = 0;
 
-</div>
-
-<?php require_once __DIR__ . "/../components/footer.php"; ?>
-</body>
-</html>
+foreach ($reportData['orders'] as $order) {
+    if ($order['payment_status'] == 'Paid') {
+        $paid_orders++;
+    } else {
+        $pending_payment++;
+    }
+}
+    </script>
+    
+    
+    <?php include_once '../components/footer.php'; ?>

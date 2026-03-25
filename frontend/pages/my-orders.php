@@ -26,6 +26,7 @@ $orders = $orderModel->getByCustomer($_SESSION['user_id']);
 <style>
 .orders-container {
     padding: 20px 0;
+    min-height: 70vh;
 }
 
 .order-card {
@@ -33,7 +34,7 @@ $orders = $orderModel->getByCustomer($_SESSION['user_id']);
     backdrop-filter: blur(15px);
     border: 1px solid rgba(255, 255, 255, 0.1);
     border-radius: 20px;
-    margin-bottom: 20px;
+    margin-bottom: 25px;
     overflow: hidden;
     transition: all 0.3s;
 }
@@ -41,6 +42,7 @@ $orders = $orderModel->getByCustomer($_SESSION['user_id']);
 .order-card:hover {
     transform: translateY(-3px);
     border-color: #ff6b35;
+    box-shadow: 0 5px 20px rgba(255, 107, 53, 0.2);
 }
 
 .order-header {
@@ -60,16 +62,27 @@ $orders = $orderModel->getByCustomer($_SESSION['user_id']);
     color: #ff6b35;
 }
 
+.order-id i {
+    margin-right: 5px;
+}
+
 .order-date {
     color: rgba(255, 255, 255, 0.6);
     font-size: 0.85rem;
 }
 
+.order-date i {
+    margin-right: 5px;
+}
+
 .status-badge {
-    padding: 5px 15px;
+    padding: 6px 18px;
     border-radius: 25px;
-    font-size: 0.8rem;
+    font-size: 0.85rem;
     font-weight: 600;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
 }
 
 .status-pending {
@@ -96,28 +109,22 @@ $orders = $orderModel->getByCustomer($_SESSION['user_id']);
     padding: 20px;
 }
 
-.items-list {
+.items-table {
+    width: 100%;
     margin-bottom: 20px;
+    border-collapse: collapse;
 }
 
-.item-row {
-    display: flex;
-    justify-content: space-between;
+.items-table th {
+    text-align: left;
     padding: 10px 0;
-    border-bottom: 1px solid rgba(255, 255, 255, 0.05);
-}
-
-.item-name {
-    font-weight: 500;
-}
-
-.item-quantity {
-    color: rgba(255, 255, 255, 0.7);
-}
-
-.item-price {
     color: #ff6b35;
-    font-weight: 500;
+    border-bottom: 1px solid rgba(255, 255, 255, 0.1);
+}
+
+.items-table td {
+    padding: 12px 0;
+    border-bottom: 1px solid rgba(255, 255, 255, 0.05);
 }
 
 .order-total {
@@ -135,7 +142,7 @@ $orders = $orderModel->getByCustomer($_SESSION['user_id']);
 
 .delivery-address {
     background: rgba(255, 255, 255, 0.03);
-    padding: 12px;
+    padding: 12px 15px;
     border-radius: 12px;
     margin-top: 15px;
 }
@@ -143,6 +150,17 @@ $orders = $orderModel->getByCustomer($_SESSION['user_id']);
 .delivery-address i {
     color: #ff6b35;
     margin-right: 8px;
+}
+
+.payment-info {
+    background: rgba(255, 107, 53, 0.1);
+    padding: 12px 15px;
+    border-radius: 12px;
+    margin-top: 15px;
+    display: flex;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 15px;
 }
 
 .empty-orders {
@@ -185,28 +203,43 @@ $orders = $orderModel->getByCustomer($_SESSION['user_id']);
     color: white;
 }
 
+.badge-paid {
+    background: #2ecc71;
+    color: white;
+    padding: 4px 12px;
+    border-radius: 20px;
+    font-size: 0.75rem;
+}
+
+.badge-pending-payment {
+    background: #f39c12;
+    color: #000;
+    padding: 4px 12px;
+    border-radius: 20px;
+    font-size: 0.75rem;
+}
+
 @media (max-width: 768px) {
     .order-header {
         flex-direction: column;
         align-items: flex-start;
     }
     
-    .item-row {
-        flex-direction: column;
-        gap: 5px;
+    .items-table {
+        font-size: 0.85rem;
     }
     
-    .item-price {
-        text-align: left;
+    .payment-info {
+        flex-direction: column;
     }
 }
 </style>
 
 <div class="orders-container">
-    <div class="d-flex justify-content-between align-items-center mb-4">
+    <div class="d-flex justify-content-between align-items-center mb-4 flex-wrap gap-3">
         <div>
-            <h1 class="display-6 fw-bold">My Orders</h1>
-            <p class="text-white-50">Track your order status in real-time</p>
+            <h1 class="display-6 fw-bold"><i class="fas fa-history"></i> My Orders</h1>
+            <p class="text-white-50">Track your order status and payment</p>
         </div>
         <a href="menu.php" class="btn btn-primary-custom">
             <i class="fas fa-plus"></i> New Order
@@ -227,7 +260,9 @@ $orders = $orderModel->getByCustomer($_SESSION['user_id']);
             <div class="order-card">
                 <div class="order-header">
                     <div>
-                        <span class="order-id">Order #<?php echo $order['id']; ?></span>
+                        <span class="order-id">
+                            <i class="fas fa-receipt"></i> Order #<?php echo $order['id']; ?>
+                        </span>
                         <span class="order-date ms-3">
                             <i class="fas fa-calendar-alt"></i> 
                             <?php echo date('F d, Y - h:i A', strtotime($order['order_date'])); ?>
@@ -246,35 +281,79 @@ $orders = $orderModel->getByCustomer($_SESSION['user_id']);
                 </div>
                 
                 <div class="order-body">
-                    <div class="items-list">
-                        <div class="item-row" style="font-weight: bold; color: #ff6b35;">
-                            <span>Item</span>
-                            <span>Quantity</span>
-                            <span>Price</span>
-                            <span>Subtotal</span>
+                    <table class="items-table">
+                        <thead>
+                            32
+                                <th>Item</th>
+                                <th>Quantity</th>
+                                <th>Price</th>
+                                <th>Subtotal</th>
+                            </thead>
+                            <tbody>
+                                <?php foreach ($order['items'] as $item): ?>
+                                <tr>
+                                    <td><?php echo htmlspecialchars($item['food_name']); ?></td>
+                                    <td>x<?php echo $item['quantity']; ?></td>
+                                    <td>$<?php echo number_format($item['unit_price'], 2); ?></td>
+                                    <td>$<?php echo number_format($item['quantity'] * $item['unit_price'], 2); ?></td>
+                                </tr>
+                                <?php endforeach; ?>
+                            </tbody>
+                        </table>
+                        
+                        <div class="order-total">
+                            Total Amount: <strong>$<?php echo number_format($order['total'], 2); ?></strong>
                         </div>
-                        <?php foreach ($order['items'] as $item): ?>
-                            <div class="item-row">
-                                <span class="item-name"><?php echo htmlspecialchars($item['food_name']); ?></span>
-                                <span class="item-quantity">x<?php echo $item['quantity']; ?></span>
-                                <span class="item-price">$<?php echo number_format($item['unit_price'], 2); ?></span>
-                                <span class="item-price">$<?php echo number_format($item['quantity'] * $item['unit_price'], 2); ?></span>
+                        
+                        <div class="delivery-address">
+                            <i class="fas fa-map-marker-alt"></i>
+                            <strong>Delivery Address:</strong> <?php echo htmlspecialchars($order['address']); ?>
+                        </div>
+                        
+                        <div class="payment-info">
+                            <div>
+                                <i class="fas fa-credit-card"></i>
+                                <strong>Payment Method:</strong> 
+                                <?php 
+                                    $payment_method = isset($order['payment_method']) ? $order['payment_method'] : 'COD';
+                                    echo $payment_method == 'COD' ? 'Cash on Delivery' : 'Bank Transfer'; 
+                                ?>
                             </div>
-                        <?php endforeach; ?>
-                    </div>
-                    
-                    <div class="order-total">
-                        Total Amount: <strong>$<?php echo number_format($order['total'], 2); ?></strong>
-                    </div>
-                    
-                    <div class="delivery-address">
-                        <i class="fas fa-map-marker-alt"></i>
-                        <strong>Delivery Address:</strong> <?php echo htmlspecialchars($order['address']); ?>
+                            <div>
+                                <i class="fas fa-check-circle"></i>
+                                <strong>Payment Status:</strong>
+                                <?php 
+                                    $payment_status = isset($order['payment_status']) ? $order['payment_status'] : 'Pending';
+                                    $badge_class = $payment_status == 'Paid' ? 'badge-paid' : 'badge-pending-payment';
+                                ?>
+                                <span class="<?php echo $badge_class; ?>">
+                                    <?php echo $payment_status == 'Paid' ? '✓ Paid' : '⏳ Pending'; ?>
+                                </span>
+                            </div>
+                        </div>
                     </div>
                 </div>
-            </div>
-        <?php endforeach; ?>
-    <?php endif; ?>
-</div>
-
-<?php include_once '../components/footer.php'; ?>
+            <?php endforeach; ?>
+        <?php endif; ?>
+    </div>
+    
+    <style>
+    .btn-primary-custom {
+        background: linear-gradient(135deg, #ff6b35, #ff3b2f);
+        border: none;
+        border-radius: 50px;
+        padding: 10px 25px;
+        color: white;
+        text-decoration: none;
+        display: inline-block;
+        transition: all 0.3s;
+    }
+    
+    .btn-primary-custom:hover {
+        transform: translateY(-2px);
+        box-shadow: 0 5px 15px rgba(255, 107, 53, 0.4);
+        color: white;
+    }
+    </style>
+    
+    <?php include_once '../components/footer.php'; ?>

@@ -20,33 +20,24 @@
     }
     
     // Add to cart function
-    function addToCart(id, name, price) {
-        let cart = JSON.parse(localStorage.getItem('cart') || '[]');
-        const existing = cart.find(item => item.id === id);
-        
-        if (existing) {
-            existing.quantity++;
+   // Update cart count in header
+function updateCartCount() {
+    const cart = JSON.parse(localStorage.getItem('cart') || '[]');
+    const totalItems = cart.reduce((sum, item) => sum + item.quantity, 0);
+    const cartCountSpan = document.getElementById('cartCount');
+    
+    if (cartCountSpan) {
+        if (totalItems > 0) {
+            cartCountSpan.textContent = totalItems;
+            cartCountSpan.style.display = 'inline-block';
         } else {
-            cart.push({ id: id, name: name, price: price, quantity: 1 });
+            cartCountSpan.style.display = 'none';
         }
-        
-        localStorage.setItem('cart', JSON.stringify(cart));
-        
-        // Show notification
-        const alert = document.createElement('div');
-        alert.className = 'alert alert-success alert-dismissible fade show position-fixed top-0 end-0 m-3';
-        alert.style.zIndex = '9999';
-        alert.style.minWidth = '250px';
-        alert.innerHTML = `
-            <i class="fas fa-check-circle"></i> ${name} added to cart!
-            <button type="button" class="btn-close" data-bs-dismiss="alert"></button>
-        `;
-        document.body.appendChild(alert);
-        
-        setTimeout(() => {
-            alert.remove();
-        }, 2000);
     }
+}
+
+// Call on page load
+document.addEventListener('DOMContentLoaded', updateCartCount);
     </script>
 </body>
 </html>

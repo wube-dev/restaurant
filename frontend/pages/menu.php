@@ -181,7 +181,7 @@ function addToCart(id, name, price) {
     
     localStorage.setItem('cart', JSON.stringify(cart));
     
-    // Show notification
+    // Show success message with Go to Cart option
     const alert = document.createElement('div');
     alert.className = 'alert alert-success alert-dismissible fade show position-fixed top-0 end-0 m-3';
     alert.style.zIndex = '9999';
@@ -189,10 +189,18 @@ function addToCart(id, name, price) {
     alert.innerHTML = `
         <i class="fas fa-check-circle"></i> ${name} added to cart!
         <button type="button" class="btn-close" data-bs-dismiss="alert"></button>
+        <hr class="my-2">
+        <button onclick="goToCheckout()" class="btn btn-sm btn-warning w-100">
+            <i class="fas fa-shopping-cart"></i> Go to Checkout
+        </button>
     `;
     document.body.appendChild(alert);
     
-    setTimeout(() => alert.remove(), 2000);
+    setTimeout(() => alert.remove(), 3000);
+}
+
+function goToCheckout() {
+    window.location.href = 'checkout.php';
 }
 </script>
 

@@ -1,47 +1,25 @@
 <?php
 // ============================================================
-// Chapter 1: Variables and Constants
-// Chapter 4.1: Connect to an existing Database
+// Database Configuration - Direct connection (No .env needed)
 // ============================================================
 
-// Load .env file (Chapter 1.10 - file reading)
-$env_file = __DIR__ . '/../../.env';
-if (file_exists($env_file)) {
-    $lines = file($env_file, FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES);
-    foreach ($lines as $line) {
-        // Skip comments
-        if (strpos(trim($line), '#') === 0) continue;
-        
-        // Parse key=value
-        $parts = explode('=', $line, 2);
-        if (count($parts) == 2) {
-            $key = trim($parts[0]);
-            $value = trim($parts[1]);
-            putenv("$key=$value");
-            $_ENV[$key] = $value;
-        }
-    }
-}
+// For LOCAL development
+$db_host = 'localhost';
+$db_user = 'root';
+$db_pass = '';
+$db_name = 'restaurant_db';
 
-// Get database credentials from environment
-$db_host     = getenv('DB_HOST') ?: 'localhost';
-$db_username = getenv('DB_USER') ?: 'root';
-$db_password = getenv('DB_PASS') ?: '';
-$db_name     = getenv('DB_NAME') ?: 'restaurant_db';
+// FOR ONLINE DEPLOYMENT - Change these to your InfinityFree credentials
+// $db_host = 'sqlXXX.infinityfree.com';     // Your host
+// $db_user = 'epiz_XXXXXXXX';               // Your username
+// $db_pass = 'your_password';               // Your password
+// $db_name = 'epiz_XXXXXXXX_restaurant_db'; // Your database name
 
-// Define constants only if they haven't been defined yet
-if (!defined('DB_HOST')) {
-    define("DB_HOST", $db_host);
-}
-if (!defined('DB_USERNAME')) {
-    define("DB_USERNAME", $db_username);
-}
-if (!defined('DB_PASSWORD')) {
-    define("DB_PASSWORD", $db_password);
-}
-if (!defined('DB_NAME')) {
-    define("DB_NAME", $db_name);
-}
+// Define constants
+define('DB_HOST', $db_host);
+define('DB_USERNAME', $db_user);
+define('DB_PASSWORD', $db_pass);
+define('DB_NAME', $db_name);
 
 // Create database connection
 $conn = mysqli_connect(DB_HOST, DB_USERNAME, DB_PASSWORD, DB_NAME);

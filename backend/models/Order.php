@@ -115,55 +115,64 @@ class Order {
         return $orders;
     }
     
-    // Create new order
-    public function create($user_id, $address, $items) {
-        mysqli_begin_transaction($this->conn);
-        
-        try {
-            // Insert order
-            $query = "INSERT INTO orders (user_id, address, status) VALUES (?, ?, 'Pending')";
-            $stmt = mysqli_prepare($this->conn, $query);
-            mysqli_stmt_bind_param($stmt, "is", $user_id, $address);
-            mysqli_stmt_execute($stmt);
-            $order_id = mysqli_insert_id($this->conn);
-            mysqli_stmt_close($stmt);
-            
-            // Insert order items
-            $query = "INSERT INTO order_items (order_id, food_id, quantity, unit_price) VALUES (?, ?, ?, ?)";
-            $stmt = mysqli_prepare($this->conn, $query);
-            
-            foreach ($items as $item) {
-                // Get food price
-                $food_query = "SELECT price FROM food_items WHERE id = ?";
-                $food_stmt = mysqli_prepare($this->conn, $food_query);
-                mysqli_stmt_bind_param($food_stmt, "i", $item['food_id']);
-                mysqli_stmt_execute($food_stmt);
-                $food_result = mysqli_stmt_get_result($food_stmt);
-                $food = mysqli_fetch_assoc($food_result);
-                $price = $food['price'];
-                mysqli_stmt_close($food_stmt);
-                
-                mysqli_stmt_bind_param($stmt, "iiid", $order_id, $item['food_id'], $item['quantity'], $price);
-                mysqli_stmt_execute($stmt);
-            }
-            mysqli_stmt_close($stmt);
-            
-            mysqli_commit($this->conn);
-            
-            return [
-                'success' => true,
-                'order_id' => $order_id,
-                'message' => 'Order placed successfully'
-            ];
-            
-        } catch (Exception $e) {
-            mysqli_rollback($this->conn);
-            return [
-                'success' => false,
-                'message' => 'Failed to place order: ' . $e->getMessage()
-            ];
+// Create new order with payment and phone
+public function create($user_id, $address, $items, $payment_method = 'COD', $phone = null) {
+    mysqli_begin_transaction($this->conn);
+    
+    try {
+        // Update user phone if provided
+        if ($phone) {
+            $update_phone = "UPDATE users SET phone = ? WHERE id = ?";
+            $phone_stmt = mysqli_prepare($this->conn, $update_phone);
+            mysqli_stmt_bind_param($phone_stmt, "si", $phone, $user_id);
+            mysqli_stmt_execute($phone_stmt);
+            mysqli_stmt_close($phone_stmt);
         }
+        
+        // Insert order with payment info
+        $query = "INSERT INTO orders (user_id, address, status, payment_method, payment_status) 
+                  VALUES (?, ?, 'Pending', ?, 'Pending')";
+        $stmt = mysqli_prepare($this->conn, $query);
+        mysqli_stmt_bind_param($stmt, "iss", $user_id, $address, $payment_method);
+        mysqli_stmt_execute($stmt);
+        $order_id = mysqli_insert_id($this->conn);
+        mysqli_stmt_close($stmt);
+        
+        // Insert order items
+        $query = "INSERT INTO order_items (order_id, food_id, quantity, unit_price) VALUES (?, ?, ?, ?)";
+        $stmt = mysqli_prepare($this->conn, $query);
+        
+        foreach ($items as $item) {
+            $food_query = "SELECT price FROM food_items WHERE id = ?";
+            $food_stmt = mysqli_prepare($this->conn, $food_query);
+            mysqli_stmt_bind_param($food_stmt, "i", $item['food_id']);
+            mysqli_stmt_execute($food_stmt);
+            $food_result = mysqli_stmt_get_result($food_stmt);
+            $food = mysqli_fetch_assoc($food_result);
+            $price = $food['price'];
+            mysqli_stmt_close($food_stmt);
+            
+            mysqli_stmt_bind_param($stmt, "iiid", $order_id, $item['food_id'], $item['quantity'], $price);
+            mysqli_stmt_execute($stmt);
+        }
+        mysqli_stmt_close($stmt);
+        
+        mysqli_commit($this->conn);
+        
+        return [
+            'success' => true,
+            'order_id' => $order_id,
+            'message' => 'Order placed successfully'
+        ];
+        
+    } catch (Exception $e) {
+        mysqli_rollback($this->conn);
+        return [
+            'success' => false,
+            'message' => 'Failed to place order: ' . $e->getMessage()
+        ];
     }
+}
     
     // Update order status
     public function updateStatus($order_id, $status) {
