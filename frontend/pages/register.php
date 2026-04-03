@@ -416,7 +416,7 @@ document.getElementById('registerForm').addEventListener('submit', async functio
         if (data.status === 'success') {
             showSuccess(data.message);
             setTimeout(() => {
-                window.location.href = 'login.php';
+                window.location.href = 'index.php';
             }, 2000);
         } else {
             showError(data.message);

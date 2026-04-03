@@ -492,3 +492,12 @@ footer {
         height: 35px;
     }
 }
+main,
+.container,
+form {
+    position: relative;
+    z-index: 999;
+}
+#bg-canvas {
+    pointer-events: none !important;
+}
